@@ -461,6 +461,10 @@
     carve: 0,
     moveFactor: 0,
     visualYaw: 0,
+    turnBlur: 0,
+    turnFrom: 0,
+    turnTo: 0,
+    carveSprayT: 0,
   };
 
   // World objects
@@ -471,6 +475,7 @@
   const rails = [];
   const halfpipes = [];
   const snowFX = [];
+  const carveTracks = []; // World-space board-edge tracks
 
   // Blood trail (world-space segments)
   const blood = []; // {x,y,w,life,t,dx,dy}
@@ -680,6 +685,10 @@
     player.carve = 0;
     player.moveFactor = 0;
     player.visualYaw = 0;
+    player.turnBlur = 0;
+    player.turnFrom = 0;
+    player.turnTo = 0;
+    player.carveSprayT = 0;
 
     moguls.length = 0;
     rocks.length = 0;
@@ -687,6 +696,7 @@
     rails.length = 0;
     halfpipes.length = 0;
     snowFX.length = 0;
+    carveTracks.length = 0;
     blood.length = 0;
 
     for (let i = 0; i < 10; i++) spawnMogul(H() + i * 240 + 200);
@@ -822,6 +832,28 @@
 
     camera.x += (player.wx - camera.x) * clamp(camera.follow, 0, 1);
 
+    // Only etch a single track while actively carving. The stronger the
+    // turn, the deeper and wider the groove. World coordinates preserve S arcs.
+    const turnStrength = clamp((Math.abs(player.vx) - 38) / 235, 0, 1)
+      * clamp((Math.abs(player.carve) - 0.16) / 0.70, 0, 1);
+    const carving = player.airborne <= 0.01 && !game.grind.active
+      && scrollSpeed > 18 && turnStrength > 0.09;
+    if (carving) {
+      const wx = playerWorldX();
+      const wy = playerWorldY() + 13;
+      const last = carveTracks[carveTracks.length - 1];
+      if (!last || last.gap || Math.hypot(wx - last.x, wy - last.y) >= 4) {
+        carveTracks.push({ x: wx, y: wy, age: 0, strength: turnStrength });
+        if (carveTracks.length > 460) carveTracks.shift();
+      }
+    } else if (carveTracks.length && !carveTracks[carveTracks.length - 1].gap) {
+      carveTracks.push({ gap: true, age: 0 });
+    }
+    for (let i = carveTracks.length - 1; i >= 0; i--) {
+      carveTracks[i].age += dt;
+      if (carveTracks[i].age > 14) carveTracks.splice(i, 1);
+    }
+
     const rawCarve = clamp(player.dirX / 0.9, -1, 1);
     player.carve += (rawCarve - player.carve) * clamp(dt * 10, 0, 1);
 
@@ -829,7 +861,37 @@
     const mv = player.moveFactor;
     const targetMoving = (Math.PI / 4) + (Math.PI / 4) * absC;
     const yawMag = targetMoving * mv;
-    player.visualYaw = -yawMag * Math.sign(player.carve || 1);
+    const previousYaw = player.visualYaw;
+    player.visualYaw = yawMag * Math.sign(player.carve || 1);
+
+    // A brief directional smear when the rider switches carving edges.
+    const previousSide = Math.sign(player.turnTo);
+    const newSide = Math.abs(player.carve) > 0.18 ? Math.sign(player.carve) : 0;
+    if (newSide && previousSide && newSide !== previousSide && player.moveFactor > 0.18) {
+      player.turnBlur = 0.16;
+      player.turnFrom = previousYaw;
+    }
+    if (newSide) player.turnTo = newSide;
+    player.turnBlur = Math.max(0, player.turnBlur - dt);
+
+    // Edge flare: minimal powder on gentle turns, more on hard carves.
+    player.carveSprayT += dt;
+    if (carving && turnStrength > 0.24 && player.carveSprayT >= lerp(0.16, 0.055, turnStrength)) {
+      player.carveSprayT = 0;
+      const direction = Math.sign(player.carve);
+      const count = turnStrength > 0.72 ? 4 : turnStrength > 0.48 ? 2 : 1;
+      for (let i = 0; i < count; i++) {
+        snowFX.push({
+          x: W() * 0.5 - direction * rand(7, 15),
+          y: player.wy + rand(8, 14),
+          vx: -direction * rand(12, 20 + turnStrength * 65),
+          vy: rand(4, 14 + turnStrength * 24),
+          life: rand(0.13, 0.20 + turnStrength * 0.16), t: 0,
+          carveSpray: true, size: rand(1.2, 1.8 + turnStrength * 2.0)
+        });
+      }
+      if (snowFX.length > 100) snowFX.splice(0, snowFX.length - 100);
+    }
 
     if (input.justSwiped) {
       handleSwipe(input.swipeDX, input.swipeDY, input.swipeTime);
@@ -1121,6 +1183,29 @@
     ctx.restore();
   }
 
+  function drawCarveTracks() {
+    // A single groove, with darkness and width proportional to edge pressure.
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    let prev = null;
+    for (const pt of carveTracks) {
+      if (pt.gap) { prev = null; continue; }
+      if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 55) {
+        const strength = (pt.strength + prev.strength) * 0.5;
+        const fade = clamp(1 - Math.max(pt.age, prev.age) / 14, 0, 1);
+        ctx.strokeStyle = `rgba(77,130,162,${(0.10 + strength * 0.40) * fade})`;
+        ctx.lineWidth = 0.9 + strength * 3.5;
+        ctx.beginPath();
+        ctx.moveTo(sx(prev.x), sy(prev.y));
+        ctx.lineTo(sx(pt.x), sy(pt.y));
+        ctx.stroke();
+      }
+      prev = pt;
+    }
+    ctx.restore();
+  }
+
   function drawBloodTrail() {
     if (blood.length === 0) return;
 
@@ -1298,14 +1383,18 @@
       ctx.restore();
     }
 
+    // Curved snowboard grooves stay anchored to the mountain.
+    drawCarveTracks();
+
     // Blood trail (behind objects but visible)
     drawBloodTrail();
 
     // Powder
     for (const fx of snowFX) {
       const a = 1 - (fx.t / fx.life);
-      ctx.fillStyle = `rgba(255,255,255,${0.9 * a})`;
-      ctx.fillRect(fx.x, fx.y, 2, 2);
+      ctx.fillStyle = fx.carveSpray ? `rgba(119,184,218,${0.55 * a})` : `rgba(220,238,250,${0.85 * a})`;
+      const size = fx.size || 2;
+      ctx.fillRect(Math.round(fx.x), Math.round(fx.y), size, size);
     }
 
     // Yeti follows from uphill, behind the rider.
@@ -1341,6 +1430,18 @@
       ctx.globalAlpha = 1;
     }
 
+    // Two translucent offset sprite echoes create a quick switch-direction blur.
+    if (player.turnBlur > 0 && player.airborne <= 0.01) {
+      const strength = player.turnBlur / 0.16;
+      for (let i = 2; i >= 1; i--) {
+        ctx.save();
+        ctx.globalAlpha = 0.11 * strength * (3 - i);
+        ctx.rotate((player.turnFrom - bank) * strength * (i / 3));
+        ctx.translate(-Math.sign(player.carve) * i * 8 * strength, i * 2);
+        drawSnowboarder16bit(game.bleeding);
+        ctx.restore();
+      }
+    }
     drawSnowboarder16bit(game.bleeding);
     ctx.restore();
 
