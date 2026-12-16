@@ -143,7 +143,6 @@
       width: 240px;
       height: 240px;
       image-rendering: pixelated;
-      border-radius
       border-radius: 14px;
       border: 1px solid rgba(0,0,0,.10);
       background: #fff;
@@ -449,7 +448,7 @@
 
   const player = {
     wx: 0,
-    wy: H() * 0.70,
+    wy: H() * 0.35,
     r: 14,
 
     vx: 0,
@@ -478,9 +477,9 @@
 
   // World to screen
   function sx(worldX) { return worldX - camera.x + W() * 0.5; }
-  function sy(worldY) { return worldY + camera.y; }
+  function sy(worldY) { return worldY - camera.y; }
   function playerWorldX(){ return player.wx; }
-  function playerWorldY(){ return player.wy - camera.y; }
+  function playerWorldY(){ return player.wy + camera.y; }
 
   function spawnMogul(worldY) {
     moguls.push({ id: nextId++, x: camera.x + rand(-W()*0.55, W()*0.55), y: worldY, r: rand(18, 26), used:false });
@@ -562,9 +561,9 @@
     game.yeti.t = 0;
     game.yeti.targetIdx = Math.max(0, blood.length - 1);
 
-    // spawn uphill (below the player on screen, i.e. bigger worldY)
+    // Spawn uphill, above the rider on screen, at a smaller world Y.
     game.yeti.wx = playerWorldX() + rand(-80, 80);
-    game.yeti.wy = playerWorldY() + rand(420, 520);
+    game.yeti.wy = playerWorldY() - rand(420, 520);
     game.yeti.vx = 0;
     game.yeti.vy = 0;
 
@@ -671,7 +670,7 @@
     game.yeti.targetIdx = 0;
 
     player.wx = 0;
-    player.wy = H() * 0.70;
+    player.wy = H() * 0.35;
     player.vx = 0;
     player.spin = 0;
     player.spinDir = 0;
@@ -690,11 +689,11 @@
     snowFX.length = 0;
     blood.length = 0;
 
-    for (let i = 0; i < 10; i++) spawnMogul(-i * 240 - 200);
-    for (let i = 0; i < 4; i++) spawnRock(-i * 520 - 450);
-    for (let i = 0; i < 10; i++) spawnTree(-i * 240 - 250);
-    for (let i = 0; i < 6; i++) spawnRail(-i * 520 - 350);
-    for (let i = 0; i < 5; i++) spawnHalfpipe(-i * 680 - 600);
+    for (let i = 0; i < 10; i++) spawnMogul(H() + i * 240 + 200);
+    for (let i = 0; i < 4; i++) spawnRock(H() + i * 520 + 450);
+    for (let i = 0; i < 10; i++) spawnTree(H() + i * 240 + 250);
+    for (let i = 0; i < 6; i++) spawnRail(H() + i * 520 + 350);
+    for (let i = 0; i < 5; i++) spawnHalfpipe(H() + i * 680 + 600);
 
     showToast("Shred mode");
   }
@@ -851,19 +850,19 @@
       if (!game.yeti.active) startYetiChase();
     }
 
-    // Spawn/cull
-    const topWorld = -camera.y - 140;
-    const bottomWorld = -camera.y + H() + 320;
+    // Spawn downhill beyond the bottom edge, cull uphill behind the camera
+    const topWorld = camera.y - 140;
+    const bottomWorld = camera.y + H() + 320;
 
-    while (moguls.length < 14) spawnMogul(topWorld - rand(140, 280));
-    while (rocks.length < 7) spawnRock(topWorld - rand(420, 720));
-    while (trees.length < 14) spawnTree(topWorld - rand(140, 320));
-    while (rails.length < 8) spawnRail(topWorld - rand(420, 820));
-    while (halfpipes.length < 6) spawnHalfpipe(topWorld - rand(520, 980));
+    while (moguls.length < 14) spawnMogul(bottomWorld + rand(140, 280));
+    while (rocks.length < 7) spawnRock(bottomWorld + rand(420, 720));
+    while (trees.length < 14) spawnTree(bottomWorld + rand(140, 320));
+    while (rails.length < 8) spawnRail(bottomWorld + rand(420, 820));
+    while (halfpipes.length < 6) spawnHalfpipe(bottomWorld + rand(520, 980));
 
     function cull(arr) {
       for (let i = arr.length - 1; i >= 0; i--) {
-        if (arr[i].y > bottomWorld + 900) arr.splice(i, 1);
+        if (arr[i].y < topWorld - 900) arr.splice(i, 1);
       }
     }
     cull(moguls); cull(rocks); cull(trees); cull(rails); cull(halfpipes);
@@ -1007,118 +1006,118 @@
     ctx.fillRect(x * s, y * s, s, s);
   }
 
-  function drawSnowboarder8bit(isBiffed) {
-    const s = 2.3;
-    const hop = (player.airborne > 0) ? -6 : 0;
-
-    const OUT = "rgba(0,0,0,0.55)";
-    const HELM = isBiffed ? "rgba(255,120,150,0.95)" : "rgba(245,245,255,0.95)";
-    const FACE = "rgba(245,210,170,0.95)";
-    const JACKET = isBiffed ? "rgba(255,90,130,0.85)" : "rgba(90,200,255,0.9)";
-    const PANTS = "rgba(60,90,140,0.95)";
-    const GLOVE = "rgba(230,230,240,0.9)";
-    const BOARD = "rgba(255,255,255,0.95)";
-    const BOARD2 = "rgba(0,0,0,0.22)";
-
-    const carve = player.carve;
-    const mv = player.moveFactor;
-    const absC = Math.abs(carve);
-    const side = -Math.sign(carve || 1);
-
-    const stanceX = side * (1.5 + 3.0 * absC) * mv;
-    const stanceY = 0.5 * mv;
-
+  // 16-bit style snowboarder sprite, drawn from a crisp 24 x 30 pixel grid.
+  // The board runs across the slope while the rider faces downhill.
+  function drawSnowboarder16bit(isBiffed) {
+    const scale = 1.6125; // 25% smaller snowboarder
+    const hop = player.airborne > 0 ? -7 : 0;
+    const palette = {
+      K: "#20273c", D: "#344b70", B: "#317ac1", C: "#56c9f0",
+      L: "#b5edff", W: "#f7faff", G: "#9faec3", P: "#58698e",
+      S: "#e8aa7f", T: "#ffdbad", R: "#ee5269", O: "#ffb85e",
+      V: "#644db3", H: "#23394f"
+    };
+    if (isBiffed) { palette.B = "#bb375e"; palette.C = "#ff7190"; palette.L = "#ffc0cf"; }
+    const rows = [
+      "........................",
+      "..........KKKK..........",
+      ".........KWWWWK.........",
+      "........KWWLLWWK........",
+      "........KGGGGGGK........",
+      "........KHTTTHHK........",
+      ".........KSTTSK.........",
+      "..........KKKK..........",
+      ".........KCCCCK.........",
+      ".......KKCCCCCCKK.......",
+      "......KBBCCCCCCBBK......",
+      ".....KBBBBCBBBCBBBK.....",
+      ".....KSKBBCBBBCBKSK.....",
+      "......KSKBBBBBBKSK......",
+      ".......KSKBBBBKSK.......",
+      "........KKDDDDKK........",
+      ".........KDDDDK.........",
+      "........KPPDDPPK........",
+      ".......KPPPKKPPPK.......",
+      ".......KPPK..KPPK.......",
+      ".......KDDK..KDDK.......",
+      "......KGGGK..KGGGK......",
+      "......KWWGK..KGWWK......",
+      ".......KKK....KKK.......",
+      "...KKKKKKKKKKKKKKKKKK...",
+      "..KRRROOOOWWWWWVVVBBBK..",
+      "..KRRROOOOWWWWWVVVBBBK..",
+      "...KKKKKKKKKKKKKKKKKK...",
+      "........................",
+      "........................"
+    ];
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-
-    ctx.translate(-8 * s, (-18 * s) + hop);
-    ctx.translate(stanceX * s, stanceY * s);
-
-    // board
-    for (let x = 2; x <= 13; x++) px(x, 20, s, OUT);
-    px(3, 19, s, OUT); px(12, 19, s, OUT);
-
-    for (let x = 3; x <= 12; x++) px(x, 20, s, BOARD);
-    for (let x = 4; x <= 11; x++) px(x, 21, s, BOARD2);
-
-    px(3, 20, s, "rgba(255,70,90,0.85)");
-    px(12, 20, s, "rgba(90,180,255,0.85)");
-
-    // rider
-    px(6, 18, s, OUT); px(9, 18, s, OUT);
-    px(6, 17, s, PANTS); px(9, 17, s, PANTS);
-
-    px(6, 16, s, PANTS); px(7, 16, s, PANTS); px(8, 16, s, PANTS); px(9, 16, s, PANTS);
-    px(7, 15, s, PANTS); px(8, 15, s, PANTS);
-
-    px(6, 13, s, JACKET); px(7, 13, s, JACKET); px(8, 13, s, JACKET); px(9, 13, s, JACKET);
-    px(6, 14, s, JACKET); px(7, 14, s, JACKET); px(8, 14, s, JACKET); px(9, 14, s, JACKET);
-    px(7, 12, s, JACKET); px(8, 12, s, JACKET);
-
-    px(5, 13, s, JACKET); px(10, 13, s, JACKET);
-    px(4, 14, s, JACKET); px(11, 14, s, JACKET);
-    px(4, 15, s, GLOVE);  px(11, 15, s, GLOVE);
-
-    px(7, 10, s, HELM); px(8, 10, s, HELM);
-    px(6, 11, s, HELM); px(7, 11, s, HELM); px(8, 11, s, HELM); px(9, 11, s, HELM);
-
-    px(7, 11, s, "rgba(0,0,0,0.55)");
-    px(8, 11, s, "rgba(0,0,0,0.55)");
-    px(7, 12, s, FACE);
-
+    const lean = player.carve * player.moveFactor * 4;
+    ctx.translate(-12 * scale + lean, -15 * scale + hop);
+    for (let y = 0; y < rows.length; y++) {
+      const row = rows[y];
+      for (let x = 0; x < row.length; x++) {
+        const color = palette[row[x]];
+        if (color) {
+          ctx.fillStyle = color;
+          ctx.fillRect(Math.round(x * scale), Math.round(y * scale), Math.ceil(scale), Math.ceil(scale));
+        }
+      }
+    }
     ctx.restore();
   }
 
-  function drawYeti8bit() {
-    // simple chunky 8-bit yeti
-    const s = 2.4;
-    const hop = (Math.sin(game.yeti.t * 8) * 2.0);
-
-    const FUR = "rgba(245,245,255,0.95)";
-    const OUT = "rgba(0,0,0,0.55)";
-    const SH = "rgba(0,0,0,0.10)";
-    const MOUTH = "rgba(90,40,40,0.95)";
-    const EYE = "rgba(0,0,0,0.85)";
-
+  // Larger, shaded 16-bit pixel-art Yeti with horns, claws and animated stride.
+  function drawYeti16bit() {
+    const scale = 3.0;
+    const hop = Math.sin(game.yeti.t * 9) * 2;
+    const palette = {
+      K: "#283345", D: "#5b718a", M: "#8fa6bb",
+      S: "#c5d7e5", W: "#f5faff", I: "#ffffff",
+      B: "#6fc3e6", E: "#e74756", P: "#633a57",
+      T: "#d5bca4", C: "#293e53"
+    };
+    const rows = [
+      "........................",
+      "...KK..............KK...",
+      "..KTTK............KTTK..",
+      "..KTTTK..KKKKKK..KTTTK..",
+      "...KTTKKKSSSSSSKKKTTK...",
+      "....KKKSSWWWWWWSSKKK....",
+      ".....KSSWWIIIIWWSSK.....",
+      "....KSSWWIIIIIIWWSSK....",
+      "....KSWMMWWWWMMWWSK....",
+      "....KSWKEKWWKEKWWSK....",
+      "....KSWKKKWWKKKWWSK....",
+      ".....KSWBBBBBBWSK......",
+      ".....KSWKPPPPKWSK......",
+      "......KSKPCCPKSK.......",
+      "...KKKKSSSSSSSSKKKKK....",
+      "..KMMSSWWWWWWWWSSMMK...",
+      ".KMMSSWWIIIIIIWWSSMMK..",
+      "KCMSSWWIIIIIIIIWWSSMCK.",
+      "KCCKSWIIIIIIIIIIWSKCCK.",
+      "KCK.KSWIIIIIIIIWSK.KCK.",
+      "KK..KSSWWIIIIWWSSK..KK.",
+      "....KMMSSWWWWSSMMK.....",
+      ".....KDDSSSSSSDDK......",
+      ".....KDDK....KDDK......",
+      "....KMMK......KMMK.....",
+      "....KSSK......KSSK.....",
+      "...KCCCK......KCCCK....",
+      "...KKKK........KKKK....."
+    ];
     ctx.save();
-    ctx.translate(-9*s, -18*s + hop);
-
-    // shadow
-    ctx.fillStyle = SH;
-    ctx.beginPath();
-    ctx.ellipse(9*s, 20*s, 10*s, 5*s, 0, 0, Math.PI*2);
-    ctx.fill();
-
-    // body outline block
-    for (let x=3; x<=14; x++) px(x, 10, s, OUT);
-    for (let y=11; y<=18; y++){
-      px(3,y,s,OUT); px(14,y,s,OUT);
-      for (let x=4; x<=13; x++) px(x,y,s,FUR);
+    ctx.imageSmoothingEnabled = false;
+    ctx.translate(-12 * scale, -14 * scale + hop);
+    for (let y = 0; y < rows.length; y++) {
+      for (let x = 0; x < rows[y].length; x++) {
+        const color = palette[rows[y][x]];
+        if (!color) continue;
+        ctx.fillStyle = color;
+        ctx.fillRect(x * scale, y * scale, scale, scale);
+      }
     }
-    // head
-    for (let y=4; y<=9; y++){
-      px(5,y,s,OUT); px(12,y,s,OUT);
-      for (let x=6; x<=11; x++) px(x,y,s,FUR);
-    }
-    // ears/horns
-    px(5,5,s,OUT); px(12,5,s,OUT);
-    px(4,6,s,OUT); px(13,6,s,OUT);
-    px(5,6,s,FUR); px(12,6,s,FUR);
-
-    // face
-    px(7,6,s,EYE); px(10,6,s,EYE);
-    px(8,8,s,MOUTH); px(9,8,s,MOUTH);
-
-    // arms
-    px(2,12,s,OUT); px(15,12,s,OUT);
-    px(2,13,s,FUR); px(15,13,s,FUR);
-    px(1,14,s,OUT); px(16,14,s,OUT);
-    px(2,14,s,FUR); px(15,14,s,FUR);
-
-    // legs
-    px(6,19,s,OUT); px(11,19,s,OUT);
-    px(6,20,s,FUR); px(11,20,s,FUR);
-
     ctx.restore();
   }
 
@@ -1248,7 +1247,7 @@
 
       ctx.save();
       ctx.translate(tx, ty);
-      ctx.rotate(Math.PI);
+      // Trees now point toward the top of the screen.
 
       ctx.fillStyle = "rgba(10,20,40,0.04)";
       ctx.beginPath();
@@ -1309,7 +1308,7 @@
       ctx.fillRect(fx.x, fx.y, 2, 2);
     }
 
-    // Yeti (draw before rider so it feels like it's coming up the hill)
+    // Yeti follows from uphill, behind the rider.
     if (game.yeti.active) {
       const yx = sx(game.yeti.wx);
       const yy = sy(game.yeti.wy);
@@ -1320,12 +1319,12 @@
         const dx = (W()*0.5) - yx;
         const ang = clamp(dx / 500, -0.35, 0.35);
         ctx.rotate(ang);
-        drawYeti8bit();
+        drawYeti16bit();
         ctx.restore();
       }
     }
 
-    // Player (center)
+    // Player (upper center, facing downhill)
     ctx.save();
     ctx.translate(W()*0.5, player.wy);
 
@@ -1342,7 +1341,7 @@
       ctx.globalAlpha = 1;
     }
 
-    drawSnowboarder8bit(game.bleeding);
+    drawSnowboarder16bit(game.bleeding);
     ctx.restore();
 
     // Game over overlay
